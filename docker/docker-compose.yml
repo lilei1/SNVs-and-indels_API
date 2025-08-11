@@ -1,0 +1,133 @@
+version: '3.8'
+
+services:
+  # Somatic Variant Detection Pipeline API
+  somatic-variant-api:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    container_name: somatic-variant-api
+    ports:
+      - "8000:8000"
+      - "9090:9090"  # Metrics port
+    volumes:
+      - ../data:/workspace/data
+      - ../config:/workspace/config
+      - ../workflows:/workspace/workflows
+      - ~/.dnanexus_config:/root/.dnanexus_config:ro  # DNAnexus credentials
+    environment:
+      - PYTHONPATH=/workspace
+      - DNANEXUS_CONFIG=/root/.dnanexus_config
+      - LOG_LEVEL=INFO
+      - METRICS_ENABLED=true
+      - TRACING_ENABLED=true
+    working_dir: /workspace
+    command: >
+      bash -c "
+        cd /workspace &&
+        python -m api.main
+      "
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    networks:
+      - somatic-variant-network
+
+  # Redis for job queue and caching (optional)
+  redis:
+    image: redis:7-alpine
+    container_name: somatic-variant-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    restart: unless-stopped
+    networks:
+      - somatic-variant-network
+
+  # PostgreSQL for job persistence (optional)
+  postgres:
+    image: postgres:15-alpine
+    container_name: somatic-variant-postgres
+    environment:
+      POSTGRES_DB: somatic_variant_pipeline
+      POSTGRES_USER: pipeline_user
+      POSTGRES_PASSWORD: pipeline_password
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./init.sql:/docker-entrypoint-initdb.d/init.sql
+    restart: unless-stopped
+    networks:
+      - somatic-variant-network
+
+  # Nginx reverse proxy (optional)
+  nginx:
+    image: nginx:alpine
+    container_name: somatic-variant-nginx
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./ssl:/etc/nginx/ssl:ro
+    depends_on:
+      - somatic-variant-api
+    restart: unless-stopped
+    networks:
+      - somatic-variant-network
+
+  # Prometheus for metrics collection (optional)
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: somatic-variant-prometheus
+    ports:
+      - "9091:9090"
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--web.console.libraries=/etc/prometheus/console_libraries'
+      - '--web.console.templates=/etc/prometheus/consoles'
+      - '--storage.tsdb.retention.time=200h'
+      - '--web.enable-lifecycle'
+    restart: unless-stopped
+    networks:
+      - somatic-variant-network
+
+  # Grafana for metrics visualization (optional)
+  grafana:
+    image: grafana/grafana:latest
+    container_name: somatic-variant-grafana
+    ports:
+      - "3000:3000"
+    environment:
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_USERS_ALLOW_SIGN_UP=false
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./grafana/dashboards:/etc/grafana/provisioning/dashboards
+      - ./grafana/datasources:/etc/grafana/provisioning/datasources
+    restart: unless-stopped
+    networks:
+      - somatic-variant-network
+
+volumes:
+  redis_data:
+  postgres_data:
+  prometheus_data:
+  grafana_data:
+
+networks:
+  somatic-variant-network:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.20.0.0/16

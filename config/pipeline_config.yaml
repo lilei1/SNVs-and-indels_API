@@ -1,0 +1,111 @@
+# Somatic Variant Detection Pipeline Configuration
+# This file contains all configurable parameters for the pipeline
+
+# Pipeline metadata
+pipeline:
+  name: "somatic_variant_detection"
+  version: "1.0.0"
+  description: "End-to-end pipeline for somatic SNV and indel detection"
+  
+# Reference genome configuration
+reference:
+  genome: "GRCh38"
+  fasta: "gs://genomics-public-data/reference/GRCh38_no_alt_analysis_set.fasta"
+  index: "gs://genomics-public-data/reference/GRCh38_no_alt_analysis_set.fasta.fai"
+  dict: "gs://genomics-public-data/reference/GRCh38_no_alt_analysis_set.dict"
+  
+# Known variant databases for BQSR
+known_variants:
+  dbsnp: "gs://genomics-public-data/reference/dbsnp_138.hg38.vcf.gz"
+  gnomad: "gs://genomics-public-data/reference/gnomad.genomes.v3.1.2.sites.hg38.vcf.gz"
+  panel_of_normals: "gs://genomics-public-data/reference/1000g_pon.hg38.vcf.gz"
+  
+# Tool-specific parameters
+fastqc:
+  threads: 4
+  memory: "8G"
+  
+trim_galore:
+  quality: 20
+  length: 20
+  adapter: "AGATCGGAAGAGC"
+  paired: true
+  threads: 4
+  
+bwa:
+  mem_threads: 8
+  mem_memory: "32G"
+  index_threads: 4
+  
+samtools:
+  sort_threads: 8
+  sort_memory: "16G"
+  index_threads: 4
+  
+gatk:
+  java_memory: "32G"
+  java_threads: 8
+  
+  markduplicates:
+    remove_duplicates: false
+    mark_duplicates: true
+    
+  baserecalibrator:
+    known_sites:
+      - "${known_variants.dbsnp}"
+      - "${known_variants.gnomad}"
+      - "${known_variants.panel_of_normals}"
+      
+  mutect2:
+    max_alternate_alleles: 6
+    max_mnp_distance: 1
+    min_quality_score: 30
+    
+  filter_mutect_calls:
+    min_median_base_quality: 20
+    min_median_fragment_length: 0
+    min_median_mapping_quality: 30
+    
+strelka2:
+  config_preset: "default"
+  max_depth: 1000
+  max_indel_size: 50
+  
+vep:
+  cache_dir: "/opt/vep/cache"
+  cache_version: "104"
+  species: "homo_sapiens"
+  assembly: "GRCh38"
+  threads: 8
+  
+# Resource allocation
+resources:
+  default_memory: "32G"
+  default_cpu: 8
+  default_disk: "100G"
+  
+# Output configuration
+output:
+  format: "VCF"
+  compression: "gzip"
+  include_filters: true
+  include_annotations: true
+  
+# Quality thresholds
+quality_thresholds:
+  min_coverage: 10
+  min_allele_frequency: 0.01
+  min_quality_score: 30
+  max_false_discovery_rate: 0.05
+  
+# Logging configuration
+logging:
+  level: "INFO"
+  format: "json"
+  include_timestamps: true
+  
+# Monitoring
+monitoring:
+  enable_metrics: true
+  enable_tracing: true
+  metrics_port: 9090
